@@ -25,6 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       publicar: ${{ steps.decide.outputs.publicar }}
+      novos_slugs: ${{ steps.guardar.outputs.novos_slugs }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -37,6 +38,7 @@ jobs:
         run: node sync-drive.mjs
 
       - name: Guardar artigos novos no repositório
+        id: guardar
         if: steps.sync.outputs.novos != '0'
         run: |
           git config user.name "Blog Tyar (automático)"
@@ -44,6 +46,7 @@ jobs:
           git add -- *.md
           git commit -m "Novos artigos do Drive (${{ steps.sync.outputs.novos }})"
           git push
+          echo "novos_slugs=$(git diff --name-only --diff-filter=A HEAD~1 HEAD -- '*.md' | sed -E 's/^[0-9]{4}-[0-9]{2}-[0-9]{2}-//; s/\.md$//' | paste -sd, -)" >> "$GITHUB_OUTPUT"
 
       - name: Decidir se publica
         id: decide
@@ -77,3 +80,17 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  # Avisa o Bing (e outros buscadores do IndexNow) sobre os artigos novos, depois que estão no ar
+  indexnow:
+    needs: [build, deploy]
+    if: needs.build.outputs.novos_slugs != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enviar URLs novas ao IndexNow
+        env:
+          SLUGS: ${{ needs.build.outputs.novos_slugs }}
+        run: |
+          BODY=$(node -e 'const s=process.env.SLUGS.split(",").filter(Boolean);console.log(JSON.stringify({host:"blog.tyar.com.br",key:"34457a440d37ea96f4b2c60583ec7001",keyLocation:"https://blog.tyar.com.br/34457a440d37ea96f4b2c60583ec7001.txt",urlList:["https://blog.tyar.com.br/",...s.map(x=>"https://blog.tyar.com.br/"+x+"/")]}))')
+          echo "$BODY"
+          curl -s -o /dev/null -w "IndexNow: HTTP %{http_code}\n" -X POST "https://api.indexnow.org/indexnow" -H "Content-Type: application/json; charset=utf-8" -d "$BODY"
